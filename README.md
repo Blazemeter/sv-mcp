@@ -540,3 +540,7 @@ To pin a specific version or branch, change the `--from` value:
 
 > [!NOTE]
 > In order to obtain the `API_KEY_ID` and`API_KEY_SECRET` refere to [BlazeMeter API keys](https://help.blazemeter.com/docs/guide/api-blazemeter-api-keys.html)
+
+## License
+
+This project is licensed under the [Apache License 2.0](LICENSE).

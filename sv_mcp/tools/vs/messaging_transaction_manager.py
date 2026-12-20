@@ -12,7 +12,7 @@ from sv_mcp.formatters.validations import format_validation_request
 from sv_mcp.models.result import BaseResult
 from sv_mcp.models.vs.messaging_transaction import MessagingTransaction
 from sv_mcp.telemetry import run_tool
-from sv_mcp.tools.utils import vs_api_request, error_result
+from sv_mcp.tools.utils import vs_api_request, error_result, normalize_response_content
 
 
 class MessagingTransactionManager:
@@ -57,13 +57,10 @@ class MessagingTransactionManager:
                      sample_body: Optional[str] = None) -> BaseResult:
         dsl_dict = dsl.model_dump() if hasattr(dsl, "model_dump") else dsl
         dsl_dict.setdefault("type", "MESSAGING")
-        MessagingTransactionManager._normalize_dsl_content(dsl_dict)
+        normalize_response_content(dsl_dict)
         request = dsl_dict.get("requestDsl")
         if request:
-            for body_matcher in request.get("body", []):
-                value = body_matcher.get("matchingValue")
-                if value is not None:
-                    body_matcher["matchingValue"] = MessagingTransactionManager.to_base64(value)
+            MessagingTransactionManager._encode_body_matchers(request.get("body", []))
         if delay:
             response = dsl_dict.get("responseDsl")
             if response:
@@ -109,7 +106,10 @@ class MessagingTransactionManager:
                      sample_body: Optional[str] = None) -> BaseResult:
         dsl_dict = dsl.model_dump() if hasattr(dsl, "model_dump") else dsl
         dsl_dict.setdefault("type", "MESSAGING")
-        MessagingTransactionManager._normalize_dsl_content(dsl_dict)
+        normalize_response_content(dsl_dict)
+        request = dsl_dict.get("requestDsl")
+        if request:
+            MessagingTransactionManager._encode_body_matchers(request.get("body", []))
 
         body: Dict[str, Any] = {
             "id": id,
@@ -183,18 +183,16 @@ class MessagingTransactionManager:
         return encoded_str
 
     @staticmethod
-    def _normalize_dsl_content(dsl_dict: dict) -> None:
-        """Ensure responseDsl.content is valid base64. Auto-encodes plain text in place."""
-        response_dsl = dsl_dict.get("responseDsl")
-        if not isinstance(response_dsl, dict):
-            return
-        content = response_dsl.get("content")
-        if not content:
-            return
-        try:
-            base64.b64decode(content + '=' * (-len(content) % 4), validate=True)
-        except Exception:
-            response_dsl["content"] = base64.b64encode(content.encode('utf-8')).decode('utf-8')
+    def _encode_body_matchers(body_list: list) -> None:
+        """Shared by create()/update(): base64-encodes matchingValue/sampleBody on every
+        body matcher, symmetric with the decode in format_messaging_transactions()."""
+        for body_matcher in body_list:
+            value = body_matcher.get("matchingValue")
+            if value is not None:
+                body_matcher["matchingValue"] = MessagingTransactionManager.to_base64(value)
+            matcher_sample_body = body_matcher.get("sampleBody")
+            if matcher_sample_body is not None:
+                body_matcher["sampleBody"] = MessagingTransactionManager.to_base64(matcher_sample_body)
 
 
 def register(mcp, token: Optional[BzmToken]) -> None:
@@ -364,8 +362,12 @@ def register(mcp, token: Optional[BzmToken]) -> None:
                 template (str): Mandatory. The handlebars template to validate.
                 encode (bool, default=True): Whether to encode the converted template to Base64.
         - create: Create a new transaction.
-            Important: before using template in transaction definition validate it and 
+            Important: before using template in transaction definition validate it and
             convert it first using validate_template and convert_template actions.
+            Body matcher matchingValue/sampleBody (dsl.requestDsl.body[].matchingValue /
+            dsl.requestDsl.body[].sampleBody) are supplied as plain text; the tool base64-encodes
+            them automatically on create/update and decodes them back on read/list — never
+            pre-encode them yourself.
             args(Transaction): A Transaction object with the following fields:
                 name (str): Mandatory. The name of the transaction.
                 serviceId (int): Mandatory. The id of the service to create the transaction in.
@@ -379,8 +381,10 @@ def register(mcp, token: Optional[BzmToken]) -> None:
                 messagingTransactionMappings (dict): Optional. {sourceName, sourceType, destinations: [{destinationName, destinationType}]}.
                 sampleBody (str): Optional. Example request body for documentation.
         - update: Updates a certain transaction.
-            Important: before using template in transaction definition validate it and  
+            Important: before using template in transaction definition validate it and
             convert it first using validate_template and convert_template actions.
+            Same body matcher matchingValue/sampleBody plain-text/no-pre-encoding rules as
+            `create` apply here.
             args(Transaction): A Transaction object with the following fields:
                 id (int): Mandatory. The id of the transaction.
                 name (str): Mandatory. The new name of the transaction.
